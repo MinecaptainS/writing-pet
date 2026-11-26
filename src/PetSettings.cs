@@ -32,7 +32,7 @@ sealed class PetSettings : Form {
             } catch(Exception){message.Text="未能启动 Codex。请安装官方 Codex CLI 或桌面版后重试。";}
         };
         save.Click+=(s,e)=>{
-            if(string.IsNullOrWhiteSpace(name.Text)){message.Text="请输入宠物名字，例如「花花」。";return;}
+            if(string.IsNullOrWhiteSpace(name.Text)){message.Text="请输入宠物名字，例如「偶偶」。";return;}
             Edited.Name=name.Text.Trim();
             try{Edited.Save(PetProfile.Folder);DialogResult=DialogResult.OK;}
             catch(Exception){message.Text="无法保存本机设置，请检查用户目录的写入权限。";}

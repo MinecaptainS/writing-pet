@@ -8,6 +8,7 @@ class PetTests {
         Directory.CreateDirectory(folder);
         string picture=Path.Combine(folder,"avatar.png");
         try {
+            if(PetProfile.Load(folder).Title!="偶偶写作") throw new Exception("Unexpected first-run title.");
             using(var img=new Bitmap(20,30)) {
                 img.SetPixel(10,15,Color.Red);img.Save(picture,ImageFormat.Png);
             }

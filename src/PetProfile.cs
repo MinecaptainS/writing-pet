@@ -8,7 +8,7 @@ using System.Web.Script.Serialization;
 public class PetProfile {
     public string Name { get; set; }
     public string Avatar { get; set; }
-    public PetProfile() { Name="小橘"; }
+    public PetProfile() { Name="偶偶"; }
     public string Title { get { return Name+"写作"; } }
     internal static readonly string Folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WritingPet");
     internal static PetProfile Load(string folder) {
