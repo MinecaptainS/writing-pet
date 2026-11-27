@@ -71,6 +71,23 @@ class Reading {
 class Hint { public string before { get; set; } public string after { get; set; } public string note { get; set; } public string kind { get; set; } }
 class Reply { public int id { get; set; } public Hint[] hints { get; set; } public bool sentence { get; set; } public string finished {get;set;} public bool firstInSample {get;set;} public bool error { get; set; } }
 
+sealed class SuggestionHistory {
+    readonly Queue<Hint> entries=new Queue<Hint>();
+    public int Count {get {return entries.Count;}}
+    public Hint[] ToArray() {return entries.ToArray();}
+    public bool AddRange(IEnumerable<Hint> incoming,int limit) {
+        var seen=new HashSet<Tuple<string,string,string>>(entries.Select(h=>Tuple.Create(h.kind,h.before,h.after)));
+        int added=0;
+        foreach(var hint in incoming) {
+            if(!seen.Add(Tuple.Create(hint.kind,hint.before,hint.after))) continue;
+            if(entries.Count==5) entries.Dequeue();
+            entries.Enqueue(hint);
+            if(++added==limit) break;
+        }
+        return added>0;
+    }
+}
+
 class Engine : IDisposable {
     readonly Process proc;
     readonly StreamWriter input;
@@ -304,8 +321,7 @@ class Assistant : ApplicationContext {
     readonly IntPtr[] allowedWindows;
     volatile bool enabled = true, closing;
     int epoch;
-    Hint[] hints = new Hint[0];
-    readonly Queue<Hint> polishHistory = new Queue<Hint>();
+    readonly SuggestionHistory history = new SuggestionHistory();
     CancellationTokenSource request;
     string lastSentence;
     IntPtr requestWindow;
@@ -340,9 +356,8 @@ class Assistant : ApplicationContext {
         signals.Start();
     }
     void Status(string change,string note,bool announce=false) {
-        hints=new Hint[0];
-        if(polishHistory.Count==0) bubble.SetStatus(change,note);
-        else bubble.SetHints(polishHistory.ToArray(),announce?change+"。"+note:"");
+        if(history.Count==0) bubble.SetStatus(change,note);
+        else bubble.SetHints(history.ToArray(),announce?change+"。"+note:"");
         bubble.Reveal();
     }
     void Ready() { Status("在这里陪你写",bubble.Gpt?"句末通过你的 Codex 账号润色。":"本机校对中。点「GPT 关」开启句末润色。"); }
@@ -369,25 +384,13 @@ class Assistant : ApplicationContext {
         pause.Text=enabled?"暂停提示":"继续提示"; tray.Text=enabled?profile.Title+" · 开启":profile.Title+" · 已暂停";
         if(enabled) Ready(); else Status("已暂停","点右上角「继续」，即可接着校对。",true);
     }
-    void DisplayHints() {
-        bubble.SetHints(polishHistory.Concat(hints).ToArray()); bubble.Reveal();
+    void RecordHints(IEnumerable<Hint> incoming,int limit) {
+        if(history.AddRange(incoming,limit)) {bubble.SetHints(history.ToArray()); bubble.Reveal();}
     }
     void RecordPolish(string sentence,Polish.Result result) {
-        var existing=new HashSet<string>(polishHistory.Where(h=>h.before==sentence).Select(h=>h.after));
-        var additions=new List<Hint>(2);
-        foreach(var suggestion in result.suggestions) {
-            if(suggestion==null || string.IsNullOrWhiteSpace(suggestion.revised)) continue;
-            string revised=suggestion.revised.Trim();
-            if(revised==sentence.Trim() || !existing.Add(revised)) continue;
-            additions.Add(new Hint{before=sentence,after=revised,note=suggestion.reason,kind="GPT 润色"});
-            if(additions.Count==2) break;
-        }
-        if(additions.Count==0) return;
-        foreach(var hint in additions) {
-            if(polishHistory.Count==5) polishHistory.Dequeue();
-            polishHistory.Enqueue(hint);
-        }
-        DisplayHints();
+        var additions=result.suggestions.Where(s=>s!=null && !string.IsNullOrWhiteSpace(s.revised) && s.revised.Trim()!=sentence.Trim())
+            .Select(s=>new Hint{before=sentence,after=s.revised.Trim(),note=s.reason,kind="GPT 润色"});
+        RecordHints(additions,2);
     }
     void Post(int generation, Action action) {
         if (closing) return;
@@ -483,9 +486,8 @@ class Assistant : ApplicationContext {
                     (changed && verified.Text.StartsWith(now.Text,StringComparison.Ordinal)))) continue;
                 Post(generation,()=>{
                     if(Native.GetForegroundWindow()!=front) return;
-                    if(reply.hints.Length>0) { hints=reply.hints; DisplayHints(); }
+                    if(reply.hints.Length>0) RecordHints(reply.hints,int.MaxValue);
                     else if(reply.sentence) Status("这句已检查","暂时没有修改建议。");
-                    else if(hints.Length>0 && !hints.Any(h=>now.Text.IndexOf(h.before,StringComparison.Ordinal)>=0)) Ready();
                     // A caret move across existing text must never submit it as fresh writing.
                     bool inserted=changed && start<now.Text.Length && prior.After==now.After;
                     if(inserted && reply.sentence && !incomplete)
