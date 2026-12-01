@@ -69,7 +69,7 @@ class Reading {
 }
 
 class Hint { public string before { get; set; } public string after { get; set; } public string note { get; set; } public string kind { get; set; } }
-class Reply { public int id { get; set; } public Hint[] hints { get; set; } public bool sentence { get; set; } public string finished {get;set;} public bool firstInSample {get;set;} public bool error { get; set; } }
+class Reply { public int id { get; set; } public Hint[] hints { get; set; } public bool sentence { get; set; } public string polish {get;set;} public bool polishFirst {get;set;} public bool error { get; set; } }
 
 sealed class SuggestionHistory {
     readonly Queue<Hint> entries=new Queue<Hint>();
@@ -103,9 +103,9 @@ class Engine : IDisposable {
         proc.BeginErrorReadLine();
         input = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = true };
     }
-    public Reply Check(string text, int start, bool idle) {
+    public Reply Check(string text, int start, bool idle, int polishFrom) {
         int id = ++sequence;
-        input.WriteLine(json.Serialize(new { id = id, text = text, start = start, idle = idle }));
+        input.WriteLine(json.Serialize(new { id = id, text = text, start = start, idle = idle, polishFrom = polishFrom }));
         var work = proc.StandardOutput.ReadLineAsync();
         if (!work.Wait(12000) || work.Result == null) throw new IOException("Engine interrupted");
         var result = json.Deserialize<Reply>(work.Result);
@@ -388,7 +388,7 @@ class Assistant : ApplicationContext {
         if(history.AddRange(incoming,limit)) {bubble.SetHints(history.ToArray()); bubble.Reveal();}
     }
     void RecordPolish(string sentence,Polish.Result result) {
-        var additions=result.suggestions.Where(s=>s!=null && !string.IsNullOrWhiteSpace(s.revised) && s.revised.Trim()!=sentence.Trim())
+        var additions=result.suggestions.Where(s=>s!=null && PolishPolicy.KeepsAnchors(sentence,s.revised))
             .Select(s=>new Hint{before=sentence,after=s.revised.Trim(),note=s.reason,kind="GPT 润色"});
         RecordHints(additions,2);
     }
@@ -402,8 +402,8 @@ class Assistant : ApplicationContext {
         lastSentence=null; bubble.Busy=false; bubble.Invalidate();
     }
     void StartPolish(string sentence,IntPtr front,int generation) {
-        if(!bubble.Gpt || !enabled || lastSentence==sentence || string.IsNullOrWhiteSpace(sentence)) return;
-        CancelPolish(); lastSentence=sentence; requestWindow=front;
+        if(!bubble.Gpt || !enabled || request!=null || lastSentence==sentence || string.IsNullOrWhiteSpace(sentence)) return;
+        lastSentence=sentence; requestWindow=front;
         var current=new CancellationTokenSource(); var token=current.Token; request=current;
         bubble.Busy=true; bubble.Invalidate();
         Task.Run(()=>{
@@ -463,14 +463,16 @@ class Assistant : ApplicationContext {
                 bool incomplete=false;
                 try {
                     if(engine==null) engine=new Engine();
-                    reply=engine.Check(now.Text,start,!changed);
-                    if(bubble.Gpt && reply.firstInSample && now.Clipped) {
+                    int polishFrom=bubble.Gpt && changed ? PolishPolicy.AppendedFrom(prior.Text,now.Text,prior.After,now.After,prior.Clipped || now.Clipped,start) : -1;
+                    reply=engine.Check(now.Text,start,!changed,polishFrom);
+                    if(reply.polishFirst && now.Clipped) {
                         // Expand the local sample only when the sentence start fell outside the fast window.
                         Reading wide=null;
                         try { wide=Reading.AtCaret(front,8192); } catch(Exception) {}
                         if(wide!=null && wide.Field==now.Field && wide.Text.EndsWith(now.Text,StringComparison.Ordinal)) {
-                            reply=engine.Check(wide.Text,wide.Text.Length-now.Text.Length+start,!changed);
-                            incomplete=wide.Clipped && reply.firstInSample;
+                            int extra=wide.Text.Length-now.Text.Length;
+                            reply=engine.Check(wide.Text,extra+start,!changed,extra+polishFrom);
+                            incomplete=wide.Clipped && reply.polishFirst;
                         } else incomplete=true;
                     }
                 }
@@ -488,10 +490,8 @@ class Assistant : ApplicationContext {
                     if(Native.GetForegroundWindow()!=front) return;
                     if(reply.hints.Length>0) RecordHints(reply.hints,int.MaxValue);
                     else if(reply.sentence) Status("这句已检查","暂时没有修改建议。");
-                    // A caret move across existing text must never submit it as fresh writing.
-                    bool inserted=changed && start<now.Text.Length && prior.After==now.After;
-                    if(inserted && reply.sentence && !incomplete)
-                        StartPolish(reply.finished,front,generation);
+                    if(!incomplete && !string.IsNullOrEmpty(reply.polish))
+                        StartPolish(reply.polish,front,generation);
                 });
             }
         } finally { if(engine!=null) engine.Dispose(); }

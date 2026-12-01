@@ -19,6 +19,7 @@ class PetTests {
             history.AddRange(entries,int.MaxValue);
             if(history.Count!=5 || history.ToArray().Last()!=entries[9]) throw new Exception("Large batch exceeded limit.");
             Console.WriteLine("Mixed-source five-slot limit and FIFO eviction passed.");
+            PolishPolicyTests.Run();
             if(PetProfile.Load(folder).Title!="偶偶写作") throw new Exception("Unexpected first-run title.");
             using(var img=new Bitmap(20,30)) {
                 img.SetPixel(10,15,Color.Red);img.Save(picture,ImageFormat.Png);

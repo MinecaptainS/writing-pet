@@ -35,7 +35,8 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter 
 if ($LASTEXITCODE) { throw 'Compilation failed.' }
 if ($Test) {
     $testFile = Join-Path $cache 'PetTests.exe'
-    & $compiler @flags /target:exe /main:PetTests "/out:$testFile" @sources (Join-Path $PSScriptRoot 'tests/PetTests.cs')
+    $testSources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+    & $compiler @flags /target:exe /main:PetTests "/out:$testFile" @sources @testSources
     if ($LASTEXITCODE) { throw 'Test compilation failed.' }
     & $testFile
     if ($LASTEXITCODE) { throw 'Profile tests failed.' }
